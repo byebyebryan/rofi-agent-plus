@@ -18,20 +18,24 @@ through arrow/Tab navigation while another invocation changes usage history.
 [Hosted CI](https://github.com/byebyebryan/rofi-agent-plus/actions/runs/41936500274)
 passed for runtime source `d475795a90bceb1548352ef07d643841a0b6b9d1`.
 
-Snap and Starship select `normal` motion; Carbon selects `reduced`. A new Kitty
-window captures the viewer's setting for both local and SSH entry. Focus and
-request replay preserve its saved mode. Earlier owned Snap probes verified independent
-Codex off/on settings through native manager resume and conversation switching.
-Claude Agent View and newly dispatched sessions receive the setting; attaching
-an existing background session retains that session's original motion setting.
-The probes submitted no model turns and preserved ordinary settings and daemon
-generations. Other native input/appearance acceptance remains separate.
+The selected 0.15.0a19 artifact includes the historical per-window motion
+override. The existing managed `direct.toml` mitigation sets the legacy value
+`motion = "inherit"` on Snap and Starship; Carbon has not received that config
+update.
+Earlier native probes for explicit Codex and Claude settings describe that
+selected artifact only. This checkout prepares an unpublished 0.15.0a20 source
+candidate that validates and ignores the legacy config and saved-transport
+values, accepts the old host `--motion` option as a hidden no-op, and launches
+plain `codex agents` or `claude agents`. The candidate has not been publicly
+released, selected for ordinary use or adopted by the managed fleet. An
+isolated, unselected installation for verification does not change those fleet
+gates. The a19 manifest and the deployed inherit mitigation remain unchanged.
 
-Publishing the artifact and its selection manifest does not apply a host update.
+Publishing an artifact and its selection manifest does not apply a host update.
 The deployment owner separately stages, selects and verifies each host through
-the scoped procedure below. Snap and Starship have no outbound Host Mesh route to Carbon.
-Existing windows keep their launch-time policy; use New window to adopt a
-changed viewer preference.
+the scoped procedure below. Snap and Starship have no outbound Host Mesh route
+to Carbon. Existing a19 windows keep their launch-time policy. The unpublished
+candidate does not change installed windows or native settings.
 
 The wheel is staged on each selected host under
 `~/.local/share/rofi-agent-plus/artifacts/<wheel-sha256>/`. The managed

@@ -4,11 +4,12 @@ import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from rofi_agent_plus.config import ConfigError, load_direct_config
+from rofi_agent_plus.config import ConfigError, DesktopConfig, load_direct_config
 from rofi_agent_plus.host import (
     HostError,
     build_inventory,
@@ -114,7 +115,9 @@ class HostHarness:
             return ProcessResult(tuple(argv), 0, b"pid:     42\n  control.sock: reachable\n", b"")
         raise AssertionError(f"unexpected provider command: {argv!r}")
 
-    def write_config(self, declarations: list[dict[str, str]], *, motion: str = "inherit") -> Path:
+    def write_config(
+        self, declarations: list[dict[str, str]], *, motion: object = "inherit"
+    ) -> Path:
         config = self.root / "direct.toml"
         lines = [
             "schema_version = 1",
@@ -394,18 +397,25 @@ class DirectHostTests(unittest.TestCase):
                 0,
             )
         self.assertEqual(enter.call_args.args, (reference, config_path))
-        self.assertEqual(enter.call_args.kwargs, {"motion": "inherit"})
+        self.assertEqual(enter.call_args.kwargs, {})
 
-    def test_host_entry_cli_accepts_motion_and_rejects_unknown_values(self) -> None:
+    def test_host_entry_cli_keeps_legacy_motion_as_hidden_validated_noop(self) -> None:
         reference = (FIXTURE_ROOT / "entry-reference.json").read_text(encoding="utf-8").strip()
         with patch("rofi_agent_plus.host.enter_reference", return_value=None) as enter:
-            self.assertEqual(
-                host_main(["enter", "--reference-json", reference, "--motion", "normal"]),
-                0,
-            )
-        self.assertEqual(enter.call_args.kwargs, {"motion": "normal"})
-        with self.assertRaises(SystemExit):
-            host_main(["enter", "--reference-json", reference, "--motion", "automatic"])
+            for mode in ("inherit", "normal", "reduced"):
+                self.assertEqual(
+                    host_main(["enter", "--reference-json", reference, "--motion", mode]),
+                    0,
+                )
+                self.assertEqual(enter.call_args.args, (reference, None))
+                self.assertEqual(enter.call_args.kwargs, {})
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                host_main(["enter", "--reference-json", reference, "--motion", "automatic"])
+        self.assertEqual(enter.call_count, 3)
+        enter_help = io.StringIO()
+        with redirect_stdout(enter_help), self.assertRaises(SystemExit):
+            host_main(["enter", "--help"])
+        self.assertNotIn("--motion", enter_help.getvalue())
 
     def test_wire_rejects_duplicate_keys_unknown_versions_and_unsafe_reference(self) -> None:
         with self.assertRaises(RecordError):
@@ -445,8 +455,8 @@ class DirectHostTests(unittest.TestCase):
         loaded = load_direct_config(config, user_home=self.harness.home)
         self.assertEqual(len(loaded.issues), 1)
         self.assertEqual([item.provider for item in loaded.environments], ["claude"])
-        self.assertEqual(loaded.desktop.terminal, ("kitty",))
-        self.assertEqual(loaded.desktop.motion, "inherit")
+        self.assertEqual(loaded.desktop, DesktopConfig(terminal=("kitty",)))
+        self.assertFalse(hasattr(loaded.desktop, "motion"))
         xdg_config = self.root / "xdg-config"
         legacy_dir = xdg_config / "rofi-agent-plus"
         legacy_dir.mkdir(parents=True)
@@ -458,35 +468,37 @@ class DirectHostTests(unittest.TestCase):
         )
         self.assertEqual(fresh.environments, ())
 
-    def test_motion_policy_is_bounded_and_does_not_change_target_identity(self) -> None:
-        inherited = self.harness.write_config([], motion="inherit")
-        reduced = self.root / "reduced.toml"
-        reduced.write_text(
-            inherited.read_text(encoding="utf-8").replace(
-                'motion = "inherit"', 'motion = "reduced"'
-            ),
-            encoding="utf-8",
-        )
-        inherited_config = load_direct_config(inherited, user_home=self.harness.home)
-        reduced_config = load_direct_config(reduced, user_home=self.harness.home)
-        self.assertEqual(inherited_config.desktop.motion, "inherit")
-        self.assertEqual(reduced_config.desktop.motion, "reduced")
+    def test_legacy_desktop_motion_is_validated_and_ignored(self) -> None:
+        configurations = [
+            load_direct_config(
+                self.harness.write_config([], motion=mode), user_home=self.harness.home
+            )
+            for mode in ("inherit", "normal", "reduced")
+        ]
+        self.assertEqual(configurations, [configurations[0]] * 3)
+        self.assertEqual(configurations[0].desktop, DesktopConfig(terminal=("kitty",)))
+        self.assertFalse(hasattr(configurations[0].desktop, "motion"))
 
-        first = self.harness.inventory(inherited, include_status=False)
-        second = self.harness.inventory(reduced, include_status=False)
-        first_targets = {target.key: target.spec_revision for target in first.targets}
-        second_targets = {target.key: target.spec_revision for target in second.targets}
-        self.assertEqual(first_targets, second_targets)
+        inventories = [
+            self.harness.inventory(self.harness.write_config([], motion=mode), include_status=False)
+            for mode in ("inherit", "normal", "reduced")
+        ]
+        target_sets = [
+            {target.key: target.spec_revision for target in inventory.targets}
+            for inventory in inventories
+        ]
+        self.assertEqual(target_sets[0], target_sets[1])
+        self.assertEqual(target_sets[0], target_sets[2])
 
-        invalid = self.root / "invalid-motion.toml"
-        invalid.write_text(
-            inherited.read_text(encoding="utf-8").replace(
-                'motion = "inherit"', 'motion = "automatic"'
-            ),
-            encoding="utf-8",
-        )
+        for invalid_value in ("automatic", 17, True, ["normal"]):
+            invalid = self.harness.write_config([], motion=invalid_value)
+            with self.subTest(motion=invalid_value), self.assertRaises(ConfigError):
+                load_direct_config(invalid, user_home=self.harness.home)
+
+        top_level_motion = self.root / "top-level-motion.toml"
+        top_level_motion.write_text('schema_version = 1\nmotion = "inherit"\n', encoding="utf-8")
         with self.assertRaises(ConfigError):
-            load_direct_config(invalid, user_home=self.harness.home)
+            load_direct_config(top_level_motion, user_home=self.harness.home)
 
     def test_inventory_deduplicates_canonical_aliases_and_preserves_partial_targets(self) -> None:
         alias = self.harness.home / ".codex-alias"
@@ -743,7 +755,6 @@ class DirectHostTests(unittest.TestCase):
             user_scope=self.harness.user,
             user_home=self.harness.home,
             mesh_executable=str(self.harness.mesh),
-            motion="reduced",
             is_tty=True,
             chdir=lambda cwd: events.append(("chdir", cwd)),
             execve=lambda path, argv, environment: events.append(
@@ -756,7 +767,7 @@ class DirectHostTests(unittest.TestCase):
         self.assertEqual(executable, str(self.harness.codex.resolve()))
         self.assertEqual(
             argv,
-            (str(self.harness.codex.resolve()), "-c", "tui.animations=false", "agents"),
+            (str(self.harness.codex.resolve()), "agents"),
         )
         self.assertEqual(entry_env["CODEX_HOME"], str(self.harness.work_home))
         self.assertNotIn("CODEX_PLUS_SOCKET", entry_env)
@@ -790,11 +801,12 @@ class DirectHostTests(unittest.TestCase):
         self.assertEqual(target.capability.reason, "home_missing")
         self.assertFalse(Path(target.key.home).exists())
 
-    def test_claude_motion_overrides_keep_native_and_custom_home_selection(self) -> None:
+    def test_claude_entry_uses_plain_command_and_preserves_native_home_selection(self) -> None:
         native_env = dict(
             self.harness.env,
             HOME=str(self.harness.home),
             CLAUDE_CONFIG_DIR="/wrong/parent/home",
+            CLAUDE_CODE_OAUTH_TOKEN="preserve-native-auth",
         )
         native_config = self.harness.write_config([])
         native_inventory = self.harness.inventory(
@@ -816,18 +828,10 @@ class DirectHostTests(unittest.TestCase):
             user_scope=self.harness.user,
             user_home=self.harness.home,
             mesh_executable=str(self.harness.mesh),
-            motion="normal",
         )
-        self.assertEqual(
-            native_plan.argv,
-            (
-                str(self.harness.claude.resolve()),
-                "--settings",
-                '{"prefersReducedMotion":false}',
-                "agents",
-            ),
-        )
+        self.assertEqual(native_plan.argv, (str(self.harness.claude.resolve()), "agents"))
         self.assertNotIn("CLAUDE_CONFIG_DIR", native_plan.environment)
+        self.assertEqual(native_plan.environment["CLAUDE_CODE_OAUTH_TOKEN"], "preserve-native-auth")
 
         custom_home = self.root / ".claude-extra"
         custom_home.mkdir()
@@ -855,62 +859,13 @@ class DirectHostTests(unittest.TestCase):
             user_scope=self.harness.user,
             user_home=self.harness.home,
             mesh_executable=str(self.harness.mesh),
-            motion="reduced",
         )
-        self.assertEqual(
-            custom_plan.argv,
-            (
-                str(self.harness.claude.resolve()),
-                "--settings",
-                '{"prefersReducedMotion":true}',
-                "agents",
-            ),
-        )
+        self.assertEqual(custom_plan.argv, (str(self.harness.claude.resolve()), "agents"))
         self.assertEqual(custom_plan.environment["CLAUDE_CONFIG_DIR"], str(custom_home))
 
-    def test_motion_rejects_invalid_policy_before_inventory(self) -> None:
-        reference = (FIXTURE_ROOT / "entry-reference.json").read_text(encoding="utf-8").strip()
-        with self.assertRaises(HostError) as raised:
-            validate_entry_reference(
-                reference,
-                env=self.harness.env,
-                runner=self.harness.runner,
-                user_scope=self.harness.user,
-                user_home=self.harness.home,
-                mesh_executable=str(self.harness.mesh),
-                motion="automatic",
-            )
-        self.assertEqual(raised.exception.code, "invalid_motion")
-
-    def test_provider_entry_argv_preserves_inherit_and_places_flags_before_agents(self) -> None:
+    def test_provider_entry_argv_is_plain_agents_for_both_providers(self) -> None:
         self.assertEqual(codex.entry_argv("/usr/bin/codex"), ("/usr/bin/codex", "agents"))
-        self.assertEqual(
-            codex.entry_argv("/usr/bin/codex", "normal"),
-            ("/usr/bin/codex", "-c", "tui.animations=true", "agents"),
-        )
-        self.assertEqual(
-            codex.entry_argv("/usr/bin/codex", "reduced"),
-            ("/usr/bin/codex", "-c", "tui.animations=false", "agents"),
-        )
         self.assertEqual(claude.entry_argv("/usr/bin/claude"), ("/usr/bin/claude", "agents"))
-        self.assertEqual(
-            claude.entry_argv("/usr/bin/claude", "normal"),
-            (
-                "/usr/bin/claude",
-                "--settings",
-                '{"prefersReducedMotion":false}',
-                "agents",
-            ),
-        )
-        self.assertEqual(
-            claude.entry_argv("/usr/bin/claude", "reduced"),
-            (
-                "/usr/bin/claude",
-                "--settings",
-                '{"prefersReducedMotion":true}',
-                "agents",
-            ),
-        )
 
 
 class HostMeshTests(unittest.TestCase):

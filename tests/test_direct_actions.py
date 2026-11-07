@@ -78,7 +78,7 @@ class DirectActionTests(unittest.TestCase):
         self.transport = FakeTransport()
         self.popen_calls: list[tuple[list[str], dict[str, object]]] = []
 
-    def action(self, *, popen=None, motion="inherit") -> Actions:
+    def action(self, *, popen=None) -> Actions:
         def launch(argv, **kwargs):
             self.popen_calls.append((list(argv), dict(kwargs)))
             return SimpleNamespace(pid=os.getpid())
@@ -88,7 +88,6 @@ class DirectActionTests(unittest.TestCase):
             self.registry,
             self.transport,
             terminal=("kitty",),
-            motion=motion,
             env={"PATH": "/usr/bin:/bin", "PYTHONPATH": "/foreign"},
             popen=launch if popen is None else popen,
         )
@@ -108,6 +107,7 @@ class DirectActionTests(unittest.TestCase):
         self.assertEqual(len(self.popen_calls), 1)
         self.assertEqual(self.transport.calls, 1)
         self.assertEqual(first.state, "dispatching")
+        self.assertNotIn("motion", first.value["transport"])
         self.assertEqual(first.process("terminal"), observe_process(os.getpid()))
         argv, options = self.popen_calls[0]
         self.assertEqual(argv[0], "/usr/bin/kitty")
@@ -130,28 +130,22 @@ class DirectActionTests(unittest.TestCase):
         self.assertEqual([first.value["ordinal"], second.value["ordinal"]], [1, 2])
         self.assertEqual(len(self.popen_calls), 2)
 
-    def test_motion_is_captured_on_new_reservation_and_kept_on_focus_or_replay(self):
-        reduced_action = self.action(motion="reduced")
-        normal_action = self.action(motion="normal")
-        with patch("rofi_agent_plus.desktop.shutil.which", return_value="/usr/bin/kitty"):
-            first = reduced_action.open_target(self.target, self.reference, request_id="a" * 32)
-            replay = normal_action.open_target(self.target, self.reference, request_id="a" * 32)
-            focused = normal_action.open_target(self.target, self.reference)
-            second = normal_action.open_target(
-                self.target,
-                self.reference,
-                additional=True,
-                request_id="b" * 32,
+    def test_legacy_motion_record_remains_focusable_and_replay_safe(self):
+        target_id, record = self._live_instance(legacy_motion="reduced")
+        action = self.action()
+        with patch("rofi_agent_plus.actions.validate_kitty_layout"):
+            replay = action.open_target(
+                self.target, self.reference, request_id=record.value["requestId"]
             )
+            focused = action.open_target(self.target, self.reference)
 
-        self.assertEqual(first.instance_id, replay.instance_id)
-        self.assertEqual(first.instance_id, focused.instance_id)
-        self.assertEqual(first.value["transport"]["motion"], "reduced")
+        self.assertEqual(replay.instance_id, record.instance_id)
+        self.assertEqual(focused.instance_id, record.instance_id)
         self.assertEqual(replay.value["transport"]["motion"], "reduced")
         self.assertEqual(focused.value["transport"]["motion"], "reduced")
-        self.assertEqual(second.value["transport"]["motion"], "normal")
-        self.assertNotEqual(first.instance_id, second.instance_id)
-        self.assertEqual(self.transport.calls, 2)
+        self.assertEqual(self.desktop.focused, [42, 42])
+        self.assertEqual(self.transport.calls, 0)
+        self.assertEqual(self.popen_calls, [])
 
     def test_failed_spawn_is_retired_and_request_replay_never_spawns_again(self):
         def fail(*_argv, **_kwargs):
@@ -204,9 +198,12 @@ class DirectActionTests(unittest.TestCase):
         self.assertEqual(self.transport.calls, 0)
         self.assertEqual(self.popen_calls, [])
 
-    def _live_instance(self):
+    def _live_instance(self, *, legacy_motion: str | None = None):
         target_id = Actions.target_id(self.target)
         current = observe_process(os.getpid())
+        transport = FakeTransport().pin.to_json()
+        if legacy_motion is not None:
+            transport["motion"] = legacy_motion
         record, _ = self.registry.reserve(
             target_id=target_id,
             target=self.target.wire,
@@ -214,7 +211,7 @@ class DirectActionTests(unittest.TestCase):
             request_id="4" * 32,
             additional=False,
             owner=current,
-            transport=FakeTransport().pin.to_json(),
+            transport=transport,
         )
         self.registry.update(
             target_id,

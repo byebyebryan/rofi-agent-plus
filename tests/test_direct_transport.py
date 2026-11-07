@@ -261,10 +261,9 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(values[3:], ["--config", str(config)])
         self.assertFalse((self.root / "shell-injection-proof").exists())
 
-        reduced_pin = PinnedTransport.parse({**pin.to_json(), "motion": "reduced"})
-        reduced_argv = transport.entry_argv(reference_json, reduced_pin)
+        legacy_argv = transport.entry_argv(reference_json, {**pin.to_json(), "motion": "reduced"})
         completed = subprocess.run(
-            ["/bin/sh", "-c", reduced_argv[-1]],
+            ["/bin/sh", "-c", legacy_argv[-1]],
             cwd=self.root,
             capture_output=True,
             check=False,
@@ -273,8 +272,7 @@ class TransportTests(unittest.TestCase):
         values = json.loads(self.helper_log.read_text())
         self.assertEqual(values[0:2], ["enter", "--reference-json"])
         self.assertEqual(values[2], reference_json)
-        self.assertEqual(values[3:5], ["--motion", "reduced"])
-        self.assertEqual(values[5:], ["--config", str(config)])
+        self.assertEqual(values[3:], ["--config", str(config)])
 
     def test_malformed_saved_transport_and_wrong_host_reference_are_rejected(self):
         invalid = {
@@ -298,10 +296,14 @@ class TransportTests(unittest.TestCase):
             "helper": "/usr/bin/rofi-agent-plus-host",
         }
         parsed_legacy = PinnedTransport.parse(legacy_local)
-        self.assertEqual(parsed_legacy.motion, "inherit")
         self.assertEqual(parsed_legacy.to_json(), legacy_local)
+        with_legacy_motion = PinnedTransport.parse({**legacy_local, "motion": "normal"})
+        self.assertNotIn("motion", with_legacy_motion.to_json())
         with self.assertRaises(TransportError):
             PinnedTransport.parse({**legacy_local, "motion": "automatic"})
+        for malformed in (None, 1, True):
+            with self.assertRaises(TransportError):
+                PinnedTransport.parse({**legacy_local, "motion": malformed})
         transport = self.transport()
         pin = transport.pin_entry("remote")
         reference = (FIXTURES / "entry-reference.json").read_text().strip()
@@ -353,15 +355,16 @@ class TransportTests(unittest.TestCase):
             pin = transport.pin_entry("snap")
             reference = (FIXTURES / "entry-reference.json").read_text().strip()
             argv = transport.entry_argv(reference, pin)
-            normal = PinnedTransport.parse({**pin.to_json(), "motion": "normal"})
-            normal_argv = transport.entry_argv(reference, normal)
+            legacy = PinnedTransport.parse({**pin.to_json(), "motion": "normal"})
+            legacy_argv = transport.entry_argv(reference, legacy)
         self.assertEqual(
             argv[:4],
             (sys.executable, "-I", "-m", "rofi_agent_plus.host"),
         )
         self.assertNotIn("motion", pin.to_json())
-        self.assertEqual(PinnedTransport.parse(pin.to_json()).motion, "inherit")
-        self.assertEqual(normal_argv[-2:], ("--motion", "normal"))
+        self.assertNotIn("motion", PinnedTransport.parse(pin.to_json()).to_json())
+        self.assertEqual(legacy_argv, argv)
+        self.assertNotIn("--motion", legacy_argv)
 
     def test_venv_python_symlink_is_not_resolved_outside_candidate(self):
         candidate = self.root / "candidate" / "bin"

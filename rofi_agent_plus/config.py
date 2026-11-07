@@ -21,7 +21,9 @@ MAX_DECLARATION_ID_LENGTH = 128
 SUPPORTED_PROVIDERS = ("codex", "claude")
 DEFAULT_TERMINAL = ("kitty",)
 DEFAULT_CATALOG_TTL_SECONDS = 30
-MOTION_MODES = ("inherit", "normal", "reduced")
+# Values written by already deployed direct.toml files. They are validated and
+# ignored; per-window motion is no longer an Agent Plus launch input.
+LEGACY_MOTION_MODES = ("inherit", "normal", "reduced")
 
 
 class ConfigError(ValueError):
@@ -32,7 +34,6 @@ class ConfigError(ValueError):
 class DesktopConfig:
     terminal: tuple[str, ...] = DEFAULT_TERMINAL
     catalog_ttl_seconds: int = DEFAULT_CATALOG_TTL_SECONDS
-    motion: str = "inherit"
 
 
 @dataclass(frozen=True)
@@ -162,10 +163,10 @@ def _parse_desktop(value: object) -> DesktopConfig:
     ttl = _integer(
         value.get("catalog_ttl_seconds", DEFAULT_CATALOG_TTL_SECONDS), "catalog_ttl_seconds", 1, 300
     )
-    motion = value.get("motion", "inherit")
-    if not isinstance(motion, str) or motion not in MOTION_MODES:
+    legacy_motion = value.get("motion", "inherit")
+    if not isinstance(legacy_motion, str) or legacy_motion not in LEGACY_MOTION_MODES:
         raise ConfigError("desktop motion must be inherit, normal, or reduced")
-    return DesktopConfig(tuple(terminal), ttl, motion)
+    return DesktopConfig(tuple(terminal), ttl)
 
 
 def _parse_declaration(value: object, index: int) -> EnvironmentDeclaration:

@@ -96,7 +96,7 @@ class FakeDesktop:
 
 
 class BuildContextTests(unittest.TestCase):
-    def test_desktop_motion_is_passed_to_new_actions(self):
+    def test_actions_do_not_receive_per_window_motion(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             context = build_context(
@@ -106,11 +106,11 @@ class BuildContextTests(unittest.TestCase):
                 registry=Registry("a" * 64, root / "registry"),
                 cache_root=root / "cache",
                 state_root=root / "state",
-                config=DirectConfig(DesktopConfig(motion="reduced"), ()),
+                config=DirectConfig(DesktopConfig(), ()),
             )
 
         self.assertIsNotNone(context.actions)
-        self.assertEqual(context.actions.motion, "reduced")
+        self.assertFalse(hasattr(context.actions, "motion"))
 
 
 class CacheStoreTests(unittest.TestCase):
