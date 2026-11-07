@@ -7,35 +7,29 @@ Chezmoi owns installation, the four command links, `direct.toml` and Mod+A.
 The configured cohort is Snap, Starship and Carbon. Carbon discovers its native default
 without extra profile declarations; retired artifacts remain available for rollback.
 
-The [0.15.0a19 release](https://github.com/byebyebryan/rofi-agent-plus/releases/tag/v0.15.0a19)
-adds per-desktop seven-day frequency ordering with an all-zero recency fallback.
-Its new usage file starts empty and leaves existing selection hints intact.
-Qualification covers 180 source tests, isolated installed-wheel byte/entrypoint
-checks, and 143 tests against the installed Python 3.11 package: 124 direct
-runtime cases, 10 usage cases and 9 launcher cases. Private Xvfb input proofs
-cover cached and cold opening, last-used selection and frozen weekly ordering
-through arrow/Tab navigation while another invocation changes usage history.
-[Hosted CI](https://github.com/byebyebryan/rofi-agent-plus/actions/runs/41936500274)
-passed for runtime source `d475795a90bceb1548352ef07d643841a0b6b9d1`.
+The [0.15.0a20 release](https://github.com/byebyebryan/rofi-agent-plus/releases/tag/v0.15.0a20)
+retires Agent Plus per-window animation policy for both Codex and Claude.
+New entries launch plain `codex agents` or `claude agents`, leaving native
+preferences to the provider. Legacy `desktop.motion`, saved transport motion
+and the hidden host `--motion` option accept only `inherit`, `normal` or
+`reduced`, validate the value and ignore it. New saved transports omit motion.
+Existing saved windows retain their focus/replay path without a relaunch.
 
-The selected 0.15.0a19 artifact includes the historical per-window motion
-override. The existing managed `direct.toml` mitigation sets the legacy value
-`motion = "inherit"` on Snap and Starship; Carbon has not received that config
-update.
-Earlier native probes for explicit Codex and Claude settings describe that
-selected artifact only. This checkout prepares an unpublished 0.15.0a20 source
-candidate that validates and ignores the legacy config and saved-transport
-values, accepts the old host `--motion` option as a hidden no-op, and launches
-plain `codex agents` or `claude agents`. The candidate has not been publicly
-released, selected for ordinary use or adopted by the managed fleet. An
-isolated, unselected installation for verification does not change those fleet
-gates. The a19 manifest and the deployed inherit mitigation remain unchanged.
+Qualification covers 179 source tests, 123 direct tests against an isolated
+installed Python 3.11 wheel, all 26 package files matching the wheel, and the
+four entrypoints. Twelve installed host-entry cases exercise both providers,
+all three legacy values and local/controlled-SSH routes on owned PTYs with
+inert executables. They prove plain entry arguments and environment handling;
+they do not establish fresh physical UI or native provider acceptance. The
+published provenance records the exact runtime and qualification revisions and
+hosted CI result. The preceding a19 artifact remains available for rollback.
 
 Publishing an artifact and its selection manifest does not apply a host update.
 The deployment owner separately stages, selects and verifies each host through
 the scoped procedure below. Snap and Starship have no outbound Host Mesh route
-to Carbon. Existing a19 windows keep their launch-time policy. The unpublished
-candidate does not change installed windows or native settings.
+to Carbon; offline hosts remain pending until separately verified. Existing
+windows keep their original immutable prefix. This update changes neither
+native provider settings nor existing sessions and daemons.
 
 The wheel is staged on each selected host under
 `~/.local/share/rofi-agent-plus/artifacts/<wheel-sha256>/`. The managed
@@ -52,7 +46,8 @@ as `rofi-agent-plus-host` in the owning user's noninteractive PATH.
 
 Review scoped `chezmoi status`, `chezmoi diff` and
 `chezmoi apply --dry-run --verbose` before applying the installer, four links,
-Rofi script link, direct configuration and active Niri binds. Use `umask 022`
+Rofi script link and direct configuration. Review active Niri binds separately;
+a package-only update does not require reapplying them. Use `umask 022`
 and preserve unrelated drift. Native settings, authentication, daemons and
 existing clients need no restart. Niri reloads its configuration in place.
 
