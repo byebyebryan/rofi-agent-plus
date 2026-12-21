@@ -4,25 +4,30 @@ This guide describes the repository owner's chezmoi-managed fleet. The
 selected immutable wheel, version, digest and hosts are recorded in
 [managed-direct-selection.json](../../artifacts/managed-direct-selection.json).
 Chezmoi owns installation, the four command links, `direct.toml` and Mod+A.
-The configured cohort is Snap, Starship and Carbon. Carbon discovers its native default
-without extra profile declarations; retired artifacts remain available for rollback.
+The configured cohort is Snap, Starship and Carbon. Carbon discovers its
+native default without extra profile declarations.
 
-The [0.15.0a20 release](https://github.com/byebyebryan/rofi-agent-plus/releases/tag/v0.15.0a20)
-retires Agent Plus per-window animation policy for both Codex and Claude.
-New entries launch plain `codex agents` or `claude agents`, leaving native
-preferences to the provider. Legacy `desktop.motion`, saved transport motion
-and the hidden host `--motion` option accept only `inherit`, `normal` or
-`reduced`, validate the value and ignore it. New saved transports omit motion.
-Existing saved windows retain their focus/replay path without a relaunch.
+The [0.15.0a21 prerelease](https://github.com/byebyebryan/rofi-agent-plus/releases/tag/v0.15.0a21)
+adds [Open via Mosh](../guides/usage.md#open-via-mosh) to the remote Tab
+cycle. Discovery and default remote entry still use SSH. Verify the local
+client, remote server, helper PATH and UDP reachability separately for each
+configured direction. A successful SSH probe alone cannot establish a Mosh
+connection. No new key binding or host configuration field is required.
 
-Qualification covers 179 source tests, 123 direct tests against an isolated
-installed Python 3.11 wheel, all 26 package files matching the wheel, and the
-four entrypoints. Twelve installed host-entry cases exercise both providers,
-all three legacy values and local/controlled-SSH routes on owned PTYs with
-inert executables. They prove plain entry arguments and environment handling;
-they do not establish fresh physical UI or native provider acceptance. The
-published provenance records the exact runtime and qualification revisions and
-hosted CI result. The preceding a19 artifact remains available for rollback.
+New entries keep the plain native provider arguments introduced in
+[a20](https://github.com/byebyebryan/rofi-agent-plus/releases/tag/v0.15.0a20).
+Legacy motion settings remain validated and ignored. Retain the a20 prefix
+for rollback. Existing windows keep their recorded transport and identity.
+
+Qualification covers 192 source tests and 136 direct tests against the
+isolated Python 3.11 wheel. All 26 package files match the wheel and all four
+entrypoints passed verification. Private Xvfb tests exercised the Rofi action
+cycle. Two dedicated Kitty windows with a test compositor interface verified
+exact focus requests and reuse during packet loss. A real Mosh loopback
+session recovered after a UDP interruption and source port change. Those
+tests used a controlled SSH bootstrap and inert remote commands. Physical
+desktop input, native provider use and host rollout require separate evidence.
+The release provenance records the runtime and qualification revisions.
 
 Publishing an artifact and its selection manifest does not apply a host update.
 The deployment owner separately stages, selects and verifies each host through

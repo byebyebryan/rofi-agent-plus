@@ -6,10 +6,10 @@
     "starship",
     "carbon"
   ],
-  "version": "0.15.0a20",
-  "wheel": "rofi_agent_plus-0.15.0a20-py3-none-any.whl",
-  "wheelSha256": "4e668ff86a6b13a1d1f9e4b0a7790971a550fd82cd4c52b1bf9a3f3afca18042",
-  "prefix": ".local/share/rofi-agent-plus/0.15.0a20-4e668ff86a6b13a1",
+  "version": "0.15.0a21",
+  "wheel": "rofi_agent_plus-0.15.0a21-py3-none-any.whl",
+  "wheelSha256": "c3ee0353d94340ca8ef89ad23d0387125ca2b02cc2fccfb48cb358c72029223a",
+  "prefix": ".local/share/rofi-agent-plus/0.15.0a21-c3ee0353d94340ca",
   "python": "3.11",
   "entryPoints": [
     "rofi-agent-plus",
