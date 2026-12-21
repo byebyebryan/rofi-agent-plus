@@ -58,6 +58,13 @@ Logical host catalogs are endpoint-specific and directional. Cached discovery
 or a retained window never grants a new route. Agent Plus uses Host Mesh for
 entry routing, independently of Observer/Tmux state delivery.
 
+Optional **Open via Mosh** requires `mosh` on the desktop and `mosh-server`,
+a POSIX `sh` and the same host helper on the remote PATH. Use a UTF-8 locale.
+Mosh authenticates over SSH, then needs direct UDP access to the selected
+server. A working SSH tunnel or jump host alone is insufficient. Try
+`mosh HOST` with the same SSH alias to check the network path. No Agent Plus
+configuration change is needed. If Mosh is unavailable, normal SSH still works.
+
 [Architecture](../reference/architecture.md) defines environment and window identity;
 [managed operations](../maintenance/operations.md) describes the owner's separately
 pinned installation. A config/example edit does not change deployed pins.

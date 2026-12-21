@@ -7,6 +7,10 @@ provider CLIs supporting `codex agents` or `claude agents`. The package has no
 runtime Python dependencies. Remote use needs SSH Plus/OpenSSH and the Agent
 Plus host helper on each remote host's noninteractive PATH.
 
+For **Open via Mosh**, also install Mosh on both machines and check
+[remote prerequisites](guides/configuration.md#remote-prerequisites).
+Select a remote environment, press Tab once, then press Enter.
+
 ```sh
 git clone https://github.com/byebyebryan/rofi-agent-plus.git
 cd rofi-agent-plus

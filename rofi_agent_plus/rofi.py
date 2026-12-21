@@ -41,10 +41,12 @@ MAX_DATA_BYTES = 16 * 1024
 MAX_MESSAGE_LENGTH = 720
 RECORD_SEPARATOR = "\x1e"
 ACTION_OPEN = "open"
+ACTION_MOSH = "mosh"
 ACTION_ADDITIONAL = "additional"
 _HEX_64 = re.compile(r"[a-f0-9]{64}\Z", re.ASCII)
 _HEX_32 = re.compile(r"[a-f0-9]{32}\Z", re.ASCII)
-_ACTIONS = {ACTION_OPEN, ACTION_ADDITIONAL}
+_ACTIONS = {ACTION_OPEN: "Open", ACTION_MOSH: "Open via Mosh", ACTION_ADDITIONAL: "New window"}
+_LOCAL_ACTIONS = (ACTION_OPEN, ACTION_ADDITIONAL)
 _PROVIDER_NAMES = {"codex": "Codex", "claude": "Claude"}
 _ACTIVE_STATES = {"reserved", "dispatching", "opening", "live", "uncertain"}
 _STALE_FOCUS_CODES = {
@@ -98,6 +100,8 @@ class PickerRow:
     reference: EntryReference | None = None
     record: Instance | None = None
     selectable: bool = False
+    remote: bool = False
+    mosh_instance_id: str | None = None
 
     @property
     def info(self) -> dict[str, object] | None:
@@ -106,12 +110,17 @@ class PickerRow:
         if self.kind == "target":
             return {"schemaVersion": 1, "kind": "target", "targetId": self.target_id}
         if self.kind == "instance" and self.instance_id is not None:
-            return {
+            info = {
                 "schemaVersion": 1,
                 "kind": "instance",
                 "targetId": self.target_id,
                 "instanceId": self.instance_id,
             }
+            # Bind a displayed reuse action to one exact sibling. Closing
+            # that window must not turn a stale Enter into a fresh launch.
+            if self.mosh_instance_id is not None:
+                info["moshInstanceId"] = self.mosh_instance_id
+            return info
         return None
 
 
@@ -286,6 +295,24 @@ def _read_instances(
     return grouped, diagnostics
 
 
+def _preferred_mosh(records: list[Instance], windows: tuple[Window, ...]) -> str | None:
+    """Choose a sibling for SSH rows. A Mosh row always keeps its own ID."""
+    candidates = [record for record in records if record.transport_kind == "mosh"]
+    if not candidates:
+        return None
+    focus = {window.app_id: (window.focused, window.focus_ns) for window in windows}
+    # Retain pending/uncertain evidence if there is no live client. Focus
+    # will refuse that record, keeping a duplicate launch out of the gap.
+    return max(
+        candidates,
+        key=lambda item: (
+            item.state == "live",
+            focus.get(item.marker, (False, 0)),
+            item.value["createdAt"],
+        ),
+    ).instance_id
+
+
 def build_rows(
     snapshot: CatalogSnapshot | None,
     *,
@@ -302,7 +329,9 @@ def build_rows(
     targets: dict[str, Target] = {}
     host_order: list[str] = []
     host_display: dict[str, str] = {}
+    remote_hosts: set[str] = set()
     if snapshot is not None:
+        remote_hosts = {host.host_id for host in snapshot.hosts if not host.local}
         host_order = [host.host_id for host in snapshot.hosts if host.status != "removed"]
         host_display = {host.host_id: host.display for host in snapshot.hosts}
         for host in snapshot.hosts:
@@ -380,8 +409,12 @@ def build_rows(
             )
             identity_text = f"{host} {display_name} {target.key.home}"
             if records:
+                preferred_mosh = _preferred_mosh(records, windows)
                 for record in records:
                     number = record.value["ordinal"]
+                    transport = record.transport_kind
+                    label = {"ssh": "SSH", "mosh": "Mosh"}.get(transport)
+                    window_label = f"Window {number}" + (f" · {label}" if label else "")
                     title = ""
                     if desktop is not None and record.state == "live":
                         terminal = record.process("terminal")
@@ -394,9 +427,13 @@ def build_rows(
                         except DesktopError:
                             window = None
                         if window is not None:
-                            title = clean_window_title(window.title)
+                            title = clean_window_title(
+                                window.title.removeprefix("[mosh] ")
+                                if transport == "mosh"
+                                else window.title
+                            )
                     if record.state == "live":
-                        detail = f"Window {number}" + (f" · {title}" if title else "")
+                        detail = window_label + (f" · {title}" if title else "")
                         kind = "instance"
                         selectable = True
                     else:
@@ -406,7 +443,7 @@ def build_rows(
                             "opening": "opening",
                             "uncertain": "presence uncertain",
                         }
-                        detail = f"Window {number} · {labels.get(record.state, 'status unknown')}"
+                        detail = f"{window_label} · {labels.get(record.state, 'status unknown')}"
                         # Keep the typed instance identity on every active row.
                         # Open still asks Actions to focus the exact instance,
                         # which refuses nonlive evidence; New window can use
@@ -427,6 +464,10 @@ def build_rows(
                             _safe_reference(target),
                             record,
                             selectable,
+                            remote=transport in ("ssh", "mosh"),
+                            mosh_instance_id=record.instance_id
+                            if transport == "mosh"
+                            else preferred_mosh,
                         )
                     )
                 continue
@@ -450,6 +491,7 @@ def build_rows(
                     target=target,
                     reference=_safe_reference(target),
                     selectable=True,
+                    remote=host_id in remote_hosts,
                 )
             )
 
@@ -513,9 +555,14 @@ def _parse_info(raw: object) -> dict[str, str] | None:
     if kind == "target" and set(value) == {"schemaVersion", "kind", "targetId"}:
         return {"kind": kind, "targetId": target_id}
     instance_id = value.get("instanceId")
+    mosh_id = value.get("moshInstanceId")
+    if "moshInstanceId" in value and (
+        not isinstance(mosh_id, str) or not _HEX_32.fullmatch(mosh_id)
+    ):
+        return None
     if (
         kind == "instance"
-        and set(value)
+        and set(value) - {"moshInstanceId"}
         == {
             "schemaVersion",
             "kind",
@@ -525,7 +572,10 @@ def _parse_info(raw: object) -> dict[str, str] | None:
         and isinstance(instance_id, str)
         and _HEX_32.fullmatch(instance_id)
     ):
-        return {"kind": kind, "targetId": target_id, "instanceId": instance_id}
+        result = {"kind": kind, "targetId": target_id, "instanceId": instance_id}
+        if mosh_id is not None:
+            result["moshInstanceId"] = mosh_id
+        return result
     return None
 
 
@@ -558,11 +608,11 @@ def _state_json(state: PickerState) -> str:
 
 def _parse_state(raw: object) -> PickerState:
     if not isinstance(raw, str) or len(raw.encode("utf-8", "ignore")) > MAX_DATA_BYTES:
-        return PickerState(request_id=uuid.uuid4().hex)
+        return PickerState()
     try:
         value = json.loads(raw, object_pairs_hook=_unique_object)
     except (ValueError, json.JSONDecodeError, RecursionError):
-        return PickerState(request_id=uuid.uuid4().hex)
+        return PickerState()
     expected = {
         "schemaVersion",
         "selectedKey",
@@ -579,16 +629,16 @@ def _parse_state(raw: object) -> PickerState:
         or type(value.get("schemaVersion")) is not int
         or value["schemaVersion"] != 1
     ):
-        return PickerState(request_id=uuid.uuid4().hex)
+        return PickerState()
     key = value.get("selectedKey")
     if key is not None and (not isinstance(key, str) or len(key) > 128):
         key = None
     action = value.get("action")
     if not isinstance(action, str) or action not in _ACTIONS:
-        action = ACTION_OPEN
+        return PickerState()
     request_id = value.get("requestId")
     if not isinstance(request_id, str) or not _HEX_32.fullmatch(request_id):
-        request_id = uuid.uuid4().hex
+        return PickerState()
     notice = clean_text(value.get("notice", ""), limit=MAX_MESSAGE_LENGTH)
     revision = value.get("rowRevision")
     if not isinstance(revision, str) or not _HEX_64.fullmatch(revision):
@@ -637,10 +687,15 @@ def _selected_index(rows: tuple[PickerRow, ...], key: str | None) -> int | None:
     return next((index for index, row in enumerate(rows) if row.key == key), None)
 
 
-def _action_message(state: PickerState) -> str:
+def _action_order(rows: tuple[PickerRow, ...], key: str | None) -> tuple[str, ...]:
+    row = _current_row(rows, key)
+    return tuple(_ACTIONS) if row and row.remote else _LOCAL_ACTIONS
+
+
+def _action_message(state: PickerState, order: tuple[str, ...]) -> str:
     labels = []
-    for action, text in ((ACTION_OPEN, "Open"), (ACTION_ADDITIONAL, "New window")):
-        label = html.escape(text, quote=False)
+    for action in order:
+        label = html.escape(_ACTIONS[action], quote=False)
         if action == state.action:
             label = f'<span foreground="#42a5f5" weight="bold">[{label}]</span>'
         labels.append(label)
@@ -659,7 +714,10 @@ def _render(
     select: bool,
     polling: bool = False,
 ) -> str:
-    prompt = "New window" if state.action == ACTION_ADDITIONAL else "Open"
+    order = _action_order(rows, state.selected_key)
+    if state.action not in order:
+        state = replace(state, action=ACTION_OPEN)
+    prompt = _ACTIONS[state.action]
     signatures = [(row.key, row.selectable, row.display, row.meta) for row in rows]
     revision = hashlib.sha256(json.dumps(signatures).encode()).hexdigest()
     index = _selected_index(rows, state.selected_key)
@@ -722,7 +780,7 @@ def _render(
         _protocol("keep-filter", "true"),
         _protocol("keep-selection", "true"),
         # Always replace the message so completed notices leave only the bar.
-        _protocol("message", _action_message(state)),
+        _protocol("message", _action_message(state, order)),
     ]
     if select and not restore:
         if index is not None:
@@ -777,44 +835,39 @@ def _current_row(rows: tuple[PickerRow, ...], key: str | None) -> PickerRow | No
     return next((row for row in rows if row.key == key and row.selectable), None)
 
 
-def _request_for(state: PickerState) -> PickerState:
-    # One token is armed in each rendered frame. Replayed callbacks therefore
-    # carry the same registry id even if they arrive before Rofi redraws. A
-    # deliberate additional action gets a new token when Tab cycles the mode.
-    if _HEX_32.fullmatch(state.request_id):
-        return state
-    return replace(state, request_id=uuid.uuid4().hex, requested_at=now_ms())
-
-
 def _handle_selection(
-    context: PickerContext, row: PickerRow, state: PickerState
+    context: PickerContext, row: PickerRow, state: PickerState, mosh_instance_id: str | None = None
 ) -> tuple[bool, PickerState]:
-    state = _request_for(state)
     if context.actions is None:
         return False, replace(
             state, notice="Local desktop is unavailable; window actions are disabled"
         )
     try:
-        if state.action == ACTION_ADDITIONAL:
-            if row.target is None or row.reference is None:
-                raise ActionError("stale_selection", "selected target is no longer available")
-            record = context.actions.open_target(
-                row.target,
-                row.reference,
-                additional=True,
-                request_id=state.request_id,
+        if row.target_id is None:
+            raise ActionError("stale_selection", "selected target identity is invalid")
+        mosh = state.action == ACTION_MOSH
+        if mosh and not row.remote:
+            raise ActionError(
+                "mosh_local", "Open via Mosh is available only for remote environments"
             )
-        elif row.kind == "instance":
-            if row.target_id is None or row.instance_id is None:
-                raise ActionError("stale_selection", "selected window identity is invalid")
+        if mosh and row.record and row.record.transport_kind == "mosh":
+            mosh_instance_id = row.instance_id
+        if mosh and mosh_instance_id:
+            record = context.actions.focus_instance(
+                row.target_id, mosh_instance_id, require_mosh=True
+            )
+        elif state.action == ACTION_OPEN and row.instance_id:
             record = context.actions.focus_instance(row.target_id, row.instance_id)
         else:
+            # A launch frame always goes through request replay before it can
+            # join any window that appeared after the frame was rendered.
             if row.target is None or row.reference is None:
                 raise ActionError("stale_selection", "selected target is no longer available")
             record = context.actions.open_target(
                 row.target,
                 row.reference,
-                additional=False,
+                additional=state.action == ACTION_ADDITIONAL,
+                mosh=mosh,
                 request_id=state.request_id,
             )
         return True, replace(
@@ -924,15 +977,21 @@ def run_rofi(
             notice=refresh_error or "",
         )
     elif retv in {ROFI_RETV_CUSTOM_7, ROFI_RETV_CUSTOM_8}:
-        action = ACTION_ADDITIONAL if state.action == ACTION_OPEN else ACTION_OPEN
-        state = replace(
-            state, action=action, request_id=uuid.uuid4().hex, requested_at=now_ms(), notice=""
-        )
+        state = replace(state, request_id=uuid.uuid4().hex, requested_at=now_ms(), notice="")
     elif retv == ROFI_RETV_CUSTOM_19:
         # Only read published cache/status; polling never starts another probe.
         state = replace(state, notice=refresh.message if refresh is not None else "")
     elif retv == ROFI_RETV_SELECTED:
-        if raw_info is None:
+        if not state.request_id:
+            # Invalid action data must never turn a Mosh request into SSH,
+            # or a replay into a fresh launch with a different token.
+            state = replace(
+                state,
+                request_id=uuid.uuid4().hex,
+                requested_at=now_ms(),
+                notice="Invalid picker action. Choose an action and try again.",
+            )
+        elif raw_info is None:
             state = replace(
                 state,
                 notice="Custom input is ignored; select a listed row",
@@ -958,7 +1017,9 @@ def run_rofi(
                     or "Selection is stale or unavailable; refreshed inventory; choose a current row",
                 )
             else:
-                did_action, state = _handle_selection(context, row, state)
+                did_action, state = _handle_selection(
+                    context, row, state, raw_info.get("moshInstanceId")
+                )
                 if did_action:
                     usage = getattr(context, "usage", None)
                     if usage is not None and row.target_id is not None and state.requested_at:
@@ -1004,6 +1065,16 @@ def run_rofi(
                 prefix_revision=None,
                 notice=state.notice or "Selected window is no longer present",
             )
+    if retv in {ROFI_RETV_CUSTOM_7, ROFI_RETV_CUSTOM_8}:
+        # Arrow navigation doesn't call script mode. Cycle against the row
+        # Rofi actually reported on Tab, never the preceding frame's row.
+        order = _action_order(rows, state.selected_key)
+        direction = 1 if retv == ROFI_RETV_CUSTOM_7 else -1
+        if state.action in order:
+            action = order[(order.index(state.action) + direction) % len(order)]
+        else:
+            action = ACTION_ADDITIONAL if direction == 1 else ACTION_OPEN
+        state = replace(state, action=action)
     select = (
         retv in {ROFI_RETV_CUSTOM_1, ROFI_RETV_CUSTOM_7, ROFI_RETV_CUSTOM_8, ROFI_RETV_SELECTED}
         or raw_info is not None

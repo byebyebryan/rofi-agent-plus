@@ -45,7 +45,15 @@ if sys.argv[1] == "callback":
         else:
             title = kwargs["windows"][0].title
             rows = tuple(
-                PickerRow("target", "t:" + k * 64, label, label, target_id=k * 64, selectable=True)
+                PickerRow(
+                    "target",
+                    "t:" + k * 64,
+                    label,
+                    label,
+                    target_id=k * 64,
+                    selectable=True,
+                    remote=k in "cdef",
+                )
                 for k, label in [
                     ("a", "Keep A"),
                     ("b", title),
@@ -100,6 +108,7 @@ if sys.argv[1] == "callback":
         "old": _parse_state(os.environ.get("ROFI_DATA")).selected_key,
         "oldRestore": _parse_state(os.environ.get("ROFI_DATA")).restore_selection,
         "new": json.loads(data)["selectedKey"],
+        "action": json.loads(data)["action"],
         "restore": json.loads(data)["restoreSelection"],
         "selectableRows": sum(row.selectable for row in rendered_rows),
         "order": [
@@ -278,6 +287,7 @@ try:
             {
                 "arrow": index,
                 "selected": json.loads(observed["info"])["targetId"][0],
+                "action": observed["action"],
                 "observedAfterMs": round((observed["started"] - sent) * 1000, 1),
             }
         )
@@ -297,6 +307,12 @@ try:
     }
     expected = list("bcd" if variant == "cold" else "ade" if variant == "weekly" else "cde")
     assert [p["selected"] for p in probes] == expected, receipt
+    # In cached mode selection moves from a local row to three remote rows.
+    # Other variants start by cycling a local row, skipping Mosh.
+    expected_actions = (
+        ["mosh", "additional", "open"] if variant == "cached" else ["additional", "open", "mosh"]
+    )
+    assert [p["action"] for p in probes] == expected_actions, receipt
     # This upper bound includes the deliberate 150ms before the inert Tab
     # probe. It catches blocked input without treating it as paint latency.
     assert all(p["observedAfterMs"] < 500 for p in probes), receipt

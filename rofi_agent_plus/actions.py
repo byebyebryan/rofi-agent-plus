@@ -238,6 +238,7 @@ class Actions:
         reference: EntryReference,
         *,
         additional: bool = False,
+        mosh: bool = False,
         request_id: str | None = None,
     ) -> Instance:
         parsed = self._validated_reference(target, reference)
@@ -258,6 +259,10 @@ class Actions:
             except RegistryError as error:
                 raise ActionError(_error_code(error), _bounded(error)) from error
             if replay is not None:
+                if (replay.transport_kind == "mosh") != mosh:
+                    raise ActionError(
+                        "request_mismatch", "request already used for another transport"
+                    )
                 current = next(
                     (item for item in records if item.instance_id == replay.instance_id), replay
                 )
@@ -268,14 +273,15 @@ class Actions:
                     self._focus(current, windows)
                 return current
         if records and not additional:
-            existing = self._existing(records, windows)
+            candidates = [item for item in records if (item.transport_kind == "mosh") == mosh]
+            existing = self._existing(candidates, windows)
             if existing is not None:
                 return existing
 
         # Pinning consults the current public mesh but does not perform SSH or
         # provider work. The entry helper repeats target validation at dispatch.
         try:
-            pinned = self.transport.pin_entry(target.key.host_id)
+            pinned = self.transport.pin_entry(target.key.host_id, mosh=mosh)
         except TransportError as error:
             raise ActionError(error.code, _bounded(error)) from error
         try:
@@ -299,6 +305,8 @@ class Actions:
         except RegistryError as error:
             raise ActionError(_error_code(error), _bounded(error)) from error
         if not created:
+            if record.transport_kind != pinned.kind:
+                raise ActionError("request_mismatch", "request already used for another transport")
             # Reservation coalesced with a concurrent first Open or replayed a
             # request. Re-observe local evidence and never dispatch a second one.
             try:
@@ -321,7 +329,9 @@ class Actions:
         self._reject_retired(dispatched)
         return dispatched
 
-    def focus_instance(self, target_id: str, instance_id: str) -> Instance:
+    def focus_instance(
+        self, target_id: str, instance_id: str, *, require_mosh: bool = False
+    ) -> Instance:
         try:
             storage_id = target_storage_key(target_id)
             windows = self.desktop.windows()
@@ -329,7 +339,7 @@ class Actions:
         except (DesktopError, RegistryError) as error:
             raise ActionError(_error_code(error), _bounded(error)) from error
         record = next((item for item in records if item.instance_id == instance_id), None)
-        if record is None:
+        if record is None or (require_mosh and record.transport_kind != "mosh"):
             raise ActionError("instance_missing", "selected local window is no longer active")
         if record.state != "live":
             raise ActionError("instance_not_live", "selected window is still opening or uncertain")

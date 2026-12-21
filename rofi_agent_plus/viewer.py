@@ -159,7 +159,7 @@ def run_viewer(
     stderr: object | None = None,
     is_tty: bool | None = None,
 ) -> int:
-    """Acknowledge this wrapper, exec one local/SSH client, and retire on exit."""
+    """Acknowledge this wrapper, run one foreground client, and retire on exit."""
 
     process_env = dict(os.environ if env is None else env)
     input_stream = sys.stdin if stdin is None else stdin
@@ -247,9 +247,7 @@ def run_viewer(
                     registry,
                     target_id,
                     instance_id,
-                    ViewerError(
-                        "client_exec_failed", "native manager or SSH client could not be started"
-                    ),
+                    ViewerError("client_exec_failed", f"could not start the {pinned.kind} client"),
                     stream_err=error_stream,
                     stream_in=input_stream,
                     is_tty=tty,
@@ -289,7 +287,9 @@ def run_viewer(
             registry,
             target_id,
             instance_id,
-            ViewerError("client_exit_status", f"native client exited with status {returncode}"),
+            ViewerError(
+                "client_exit_status", f"{pinned.kind} client exited with status {returncode}"
+            ),
             stream_err=error_stream,
             stream_in=input_stream,
             is_tty=tty,

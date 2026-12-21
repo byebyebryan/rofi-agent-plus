@@ -78,6 +78,16 @@ class Window:
     app_id: str
     title: str
     focused: bool
+    focus_ns: int = 0
+
+
+def _focus_ns(timestamp: object) -> int:
+    """Optional Niri focus history is a ranking hint, never window identity."""
+    if isinstance(timestamp, dict):
+        secs, nanos = timestamp.get("secs"), timestamp.get("nanos")
+        if type(secs) is int and secs >= 0 and type(nanos) is int and 0 <= nanos < 10**9:
+            return secs * 10**9 + nanos
+    return 0
 
 
 class Desktop:
@@ -128,7 +138,12 @@ class Desktop:
                 raise DesktopError("invalid_window_inventory")
             windows.append(
                 Window(
-                    value["id"], pid, app_id[:512], title[:4096], value.get("is_focused") is True
+                    value["id"],
+                    pid,
+                    app_id[:512],
+                    title[:4096],
+                    value.get("is_focused") is True,
+                    _focus_ns(value.get("focus_timestamp")),
                 )
             )
         return tuple(windows)

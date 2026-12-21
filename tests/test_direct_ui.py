@@ -577,7 +577,7 @@ class FakeActions:
         self.focuses: list[tuple[str, str]] = []
         self.additional: list[tuple[bool, str]] = []
 
-    def open_target(self, target, reference, *, additional=False, request_id=None):
+    def open_target(self, target, reference, *, additional=False, mosh=False, request_id=None):
         self.additional.append((additional, request_id))
         request_id = request_id or "0" * 32
         if request_id in self.requests:
@@ -1181,7 +1181,7 @@ class PickerCallbackTests(unittest.TestCase):
         class NoDispatchTransport:
             pin_calls = 0
 
-            def pin_entry(self, _host_id):
+            def pin_entry(self, _host_id, *, mosh=False):
                 self.pin_calls += 1
                 raise AssertionError("Open on a nonlive instance must not launch")
 
@@ -1259,7 +1259,7 @@ class PickerCallbackTests(unittest.TestCase):
             def __init__(inner_self):
                 inner_self.calls = 0
 
-            def pin_entry(inner_self, host_id):
+            def pin_entry(inner_self, host_id, *, mosh=False):
                 self.assertEqual(host_id, self.target.key.host_id)
                 inner_self.calls += 1
                 return PinnedTransport(
@@ -1401,7 +1401,7 @@ class PickerCallbackTests(unittest.TestCase):
         class NoDispatchTransport:
             pin_calls = 0
 
-            def pin_entry(self, _host_id):
+            def pin_entry(self, _host_id, *, mosh=False):
                 self.pin_calls += 1
                 raise AssertionError("Unavailable targets must fail before transport pinning")
 

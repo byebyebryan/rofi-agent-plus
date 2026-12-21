@@ -37,6 +37,17 @@ _REMOTE_MARKER = r'''printf '\036ROFI_PLUS_REACHED_V1:%s\037\n' "$1" >&2
 shift
 exec "$@"'''
 
+# Mosh reports the local client's exit, not the remote command's status. Keep
+# failed entry readable on the remote PTY, including with older host helpers.
+# Only this constant is shell source. The helper and reference are argv.
+_MOSH_ENTRY = r'''"$@"
+status=$?
+if [ "$status" -ne 0 ]; then
+    printf '\nAgent Plus exited with status %s. Press Enter to close.\n' "$status" >&2
+    IFS= read -r reply
+fi
+exit "$status"'''
+
 
 class TransportError(RuntimeError):
     """A stable failure in current Host Mesh resolution or transport setup."""
@@ -91,6 +102,7 @@ class PinnedTransport:
     ssh_executable: str | None = None
     connect_timeout: int | None = None
     attempts: int | None = None
+    mosh_executable: str | None = None
 
     def to_json(self) -> dict[str, object]:
         value: dict[str, object] = {
@@ -107,6 +119,8 @@ class PinnedTransport:
             if self.config is not None:
                 value["config"] = self.config
         else:
+            if self.kind == "mosh":
+                value["moshExecutable"] = self.mosh_executable
             value.update(
                 {
                     "route": self.route,
@@ -130,7 +144,7 @@ class PinnedTransport:
         kind = value.get("kind")
         if kind == "local":
             required, optional = base, {"helper", "python", "config", "motion"}
-        elif kind == "ssh":
+        elif kind in ("ssh", "mosh"):
             required = base | {
                 "route",
                 "sshExecutable",
@@ -139,6 +153,8 @@ class PinnedTransport:
                 "helper",
             }
             optional = {"config", "motion"}
+            if kind == "mosh":
+                required.add("moshExecutable")
         else:
             raise TransportError("invalid_transport", "saved transport kind is invalid")
         if not required <= set(value) or set(value) - required - optional:
@@ -186,6 +202,9 @@ class PinnedTransport:
             )
         route = value.get("route")
         ssh = value.get("sshExecutable")
+        mosh = value.get("moshExecutable")
+        if kind == "mosh" and (not _bounded_text(mosh, 4096) or not Path(mosh).is_absolute()):
+            raise TransportError("invalid_transport", "saved Mosh executable is invalid")
         helper = value.get("helper")
         timeout, attempts = value.get("connectTimeoutSeconds"), value.get("connectionAttempts")
         route_valid = (
@@ -220,6 +239,7 @@ class PinnedTransport:
             ssh_executable=ssh,
             connect_timeout=timeout,
             attempts=attempts,
+            mosh_executable=mosh,
         )
 
 
@@ -506,7 +526,7 @@ class Transport:
             tuple(results[host.host_id] for host in mesh.hosts),
         )
 
-    def pin_entry(self, host_id: str) -> PinnedTransport:
+    def pin_entry(self, host_id: str, *, mosh: bool = False) -> PinnedTransport:
         mesh = self._current_mesh()
         normalized = host_id.casefold() if isinstance(host_id, str) else ""
         host = next((item for item in mesh.hosts if item.host_id == normalized), None)
@@ -514,6 +534,8 @@ class Transport:
             raise TransportError("host_missing", "host is not in the current Host Mesh")
         config = self._config(host)
         if host.local:
+            if mosh:
+                raise TransportError("mosh_local", "Mosh is available only for remote targets")
             if self.local_helper is not None:
                 pin = PinnedTransport(
                     "local", host.host_id, mesh.revision, helper=self.local_helper, config=config
@@ -542,8 +564,13 @@ class Transport:
         helper = self._helper(host)
         if not _bounded_text(helper, 4096):
             raise TransportError("helper_unavailable", "host helper path is invalid")
+        mosh_executable = None
+        if mosh:
+            mosh_executable = shutil.which("mosh", path=self.env.get("PATH", ""))
+            if mosh_executable is None:
+                raise TransportError("mosh_unavailable", "Mosh is missing from the local PATH")
         pin = PinnedTransport(
-            "ssh",
+            "mosh" if mosh else "ssh",
             host.host_id,
             mesh.revision,
             helper=helper,
@@ -552,6 +579,7 @@ class Transport:
             ssh_executable=self._ssh(mesh),
             connect_timeout=mesh.connect_timeout,
             attempts=mesh.attempts,
+            mosh_executable=mosh_executable,
         )
         PinnedTransport.parse(pin.to_json())
         return pin
@@ -584,10 +612,7 @@ class Transport:
             assert pin.python is not None
             return tuple((pin.python, "-I", "-m", "rofi_agent_plus.host", *arguments))
         assert pin.route and pin.ssh_executable and pin.helper
-        remote = _remote_command(pin.helper, *arguments)
-        return (
-            pin.ssh_executable,
-            "-tt",
+        ssh_options = (
             "-o",
             "BatchMode=no",
             "-o",
@@ -596,8 +621,27 @@ class Transport:
             f"ConnectTimeout={pin.connect_timeout}",
             "-o",
             f"ConnectionAttempts={pin.attempts}",
+        )
+        if pin.kind == "mosh":
+            assert pin.mosh_executable
+            return (
+                pin.mosh_executable,
+                "--ssh=" + shlex.join((pin.ssh_executable, *ssh_options)),
+                "--",
+                pin.route,
+                "sh",
+                "-c",
+                _MOSH_ENTRY,
+                "rofi-agent-plus",
+                pin.helper,
+                *arguments,
+            )
+        return (
+            pin.ssh_executable,
+            "-tt",
+            *ssh_options,
             pin.route,
-            remote,
+            _remote_command(pin.helper, *arguments),
         )
 
 

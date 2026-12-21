@@ -8,16 +8,17 @@ those windows.
 
 ```mermaid
 flowchart LR
-    Picker[Rofi picker] -->|Open or New window| Kitty[Dedicated Kitty window]
+    Picker[Rofi picker] -->|Launch| Kitty[Dedicated Kitty window]
     Picker -->|Validate and focus| Kitty
     Kitty -->|Local entry| Local[Local host helper]
     Kitty -->|SSH with a TTY| Remote[Remote host helper]
+    Kitty -->|Mosh with SSH bootstrap| Remote
     Local --> LocalTUI[Local native manager]
     Remote --> RemoteTUI[Remote native manager]
 ```
 
-The TUI and its daemon live on the same host. Remote windows contain an SSH
-client connected to that host. Two desktops get independent TUI clients;
+The TUI and its daemon live on the same host. Each remote window runs its
+own SSH or Mosh client. Two desktops get independent TUI clients;
 there is no shared Tmux session or shared terminal size. Native provider
 semantics determine which view and draft state each client retains.
 
@@ -97,6 +98,13 @@ route only when the observation permits that fallback. Interactive entry pins
 one route from a fresh Mesh view, allocates a TTY and allows native SSH
 authentication. An uncertain entry is never replayed through another route.
 
+Open via Mosh pins the local Mosh executable alongside the current SSH policy
+and destination. Mosh uses that SSH command for setup, then carries the
+interactive terminal over UDP. Discovery stays on SSH. A fixed remote shell
+wrapper passes the helper and all arguments literally and holds failures for
+dismissal. A local Mosh exit status describes only the client. In particular,
+zero does not establish successful remote entry.
+
 Entry carries a bounded reference to the expected host, user, target and
 specification revision. The owning helper resolves them again before exec. It
 changes to the owning account's home and runs the installed `codex agents` or
@@ -107,7 +115,7 @@ the provider command. Codex sets `CODEX_HOME` and clears `CODEX_PLUS_SOCKET`;
 Claude preserves its native-default versus custom `CLAUDE_CONFIG_DIR` policy.
 Inventory cannot supply executable commands.
 
-Native entry or SSH errors remain readable in the owned terminal until
+Native entry or transport errors remain readable in the owned terminal until
 dismissal. The wrapper records its foreground client's lifetime; it does not
 supervise or terminate provider daemon/worker descendants.
 
@@ -123,8 +131,17 @@ a nonlive instance refuses focus. Neither case silently launches a replacement.
 New window explicitly requests an additional client for the row's target.
 Unavailable targets still refuse entry.
 
+Open via Mosh reuses the selected Mosh instance or a Mosh sibling of the
+same target. Live siblings take priority, then current focus, Niri's
+`focus_timestamp` and creation time. The row carries the chosen instance ID.
+Focus checks both the saved transport and exact window identity again, even
+if the host is offline. A stale, opening or uncertain selection cannot
+authorize a replacement. A fresh Mosh launch leaves existing SSH clients
+alone. New window retains the default local or SSH entry path.
+
 The registry persists dispatch intent before spawning. First opens serialize
-per target; repeated callbacks with one request ID resolve the same instance.
+under the target lock and coalesce within a transport. Repeated launch
+callbacks with one request ID resolve the same instance.
 A deliberate New window gets a new request ID. A launch gap with insufficient
 evidence stays uncertain; it is not retired merely because time passed. The
 user can select that row and explicitly request another window without

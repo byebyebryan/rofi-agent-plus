@@ -53,7 +53,7 @@ class FakeTransport:
             helper="/usr/bin/rofi-agent-plus-host",
         )
 
-    def pin_entry(self, host_id):
+    def pin_entry(self, host_id, *, mosh=False):
         self.calls += 1
         if host_id != "snap":
             raise AssertionError(host_id)

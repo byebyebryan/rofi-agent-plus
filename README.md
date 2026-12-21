@@ -43,20 +43,24 @@ does not start one; explicit native entry may do so under provider configuration
 | Key | Action |
 | --- | --- |
 | Up / Down | Select an environment or registered window |
-| Enter | Open/focus, or run the selected New window action |
-| Tab / Shift+Tab | Cycle Open / New window |
+| Enter | Run the highlighted action |
+| Tab / Shift+Tab | Cycle Open / Open via Mosh (remote only) / New window |
 | Alt+R | Refresh inventory |
 | Escape / Ctrl+G | Close the picker |
 
 Installed provider defaults appear automatically; optional configuration labels
 them or adds prepared native homes such as Codex Work. **New window** opens an
 independent client, without creating a conversation. Arbitrary manually launched
-TUIs are outside the registry. See [usage](docs/guides/usage.md) and
+TUIs are outside the registry.
+
+For a roaming connection, select a remote environment and press Tab then
+Enter. **Open via Mosh** reuses a matching Mosh window or starts one alongside
+SSH. Mosh is optional and needs a working UDP path. See [usage](docs/guides/usage.md) and
 [environment/remote configuration](docs/guides/configuration.md).
 
 Agent Plus uses Host Mesh for routing and has no Observer/Tmux runtime dependency.
 Claude native entry here is independent of Observer's retired Claude monitoring.
-Other desktops/terminals, Mosh and picker-driven Close remain deferred.
+Other desktops/terminals and picker-driven Close remain deferred.
 
 ## Develop and operate
 

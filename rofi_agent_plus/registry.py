@@ -121,6 +121,10 @@ class Instance:
     def marker(self) -> str:
         return str(self.value["marker"])
 
+    @property
+    def transport_kind(self) -> str:
+        return str(self.value["transport"].get("kind", ""))
+
     def process(self, name: str) -> ProcessIdentity | None:
         value = self.value.get(name)
         return ProcessIdentity.parse(value) if value is not None else None
@@ -447,10 +451,15 @@ class Registry:
             if replay is not None:
                 return replay, False
             active = [record for record in records if record.state in ACTIVE]
-            if not additional and active:
-                if len(active) > 1:
+            # A concurrent Open via Mosh must join the same Mosh launch, even
+            # when an SSH sibling already exists. Ordinals span all clients.
+            candidates = [
+                record for record in active if record.transport_kind == transport.get("kind")
+            ]
+            if not additional and candidates:
+                if len(candidates) > 1:
                     raise RegistryError("multiple_instances_refresh")
-                return active[0], False
+                return candidates[0], False
             if len(records) >= MAX_RECORDS:
                 raise RegistryError("target_record_limit")
             ordinal = next(

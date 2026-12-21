@@ -87,9 +87,11 @@ artifact instead of the checkout. Output directories must be new.
 | `direct-picker-proof --native-root FIXTURE_ROOT --output OUTPUT` | Actual picker launch, additional window, exact-row focus and stale-row refusal with an owned local fixture |
 | `native-fixture prepare/observe/cleanup` | Private provider-home lifecycle and exact owned cleanup references |
 
-The input proof needs Rofi, Xvfb, libX11 and libXtst. It uses a private Rofi PID
-file and sends input only to its private X server. The cold case publishes
-rows and waits for Rofi's idle callback without a key driving arrival.
+The input proof checks Tab on both local and remote rows, including the
+transition to Open via Mosh. It needs Rofi, Xvfb, libX11 and libXtst. It uses
+a private Rofi PID file and sends input only to its private X server. The cold
+case publishes rows and waits for Rofi's idle callback without a key driving
+arrival.
 
 ```sh
 "$PREFIX/bin/python" -I -B scripts/direct-rofi-input-proof drive "$RUN/cached" cached

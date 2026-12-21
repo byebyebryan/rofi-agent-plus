@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -273,6 +274,75 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(values[0:2], ["enter", "--reference-json"])
         self.assertEqual(values[2], reference_json)
         self.assertEqual(values[3:], ["--config", str(config)])
+
+    def test_mosh_entry_pins_policy_and_holds_remote_errors_without_shell_interpolation(self):
+        client = self.bin / "mosh"
+        client.touch(mode=0o700)
+        ssh = self.bin / "my ssh's wrapper"
+        ssh.touch(mode=0o700)
+        config = self.root / "config '$(touch shell-injection-proof)'"
+        transport = self.transport(
+            routes=("User@Peer", "unused"),
+            ssh_executable=str(ssh),
+            config_paths={"remote": config},
+        )
+        pin = transport.pin_entry("remote", mosh=True)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(PinnedTransport.parse(pin.to_json()), pin)
+        self.assertEqual(pin.kind, "mosh")
+        reference = json.loads((FIXTURES / "entry-reference.json").read_text())
+        reference["expectedHostId"] = reference["targetKey"]["hostId"] = "remote"
+        reference["targetKey"]["home"] = "/tmp/home';touch shell-injection-proof;#"
+        literal = json.dumps(reference)
+        argv = transport.entry_argv(literal, pin)
+        self.assertEqual(argv[0], str(client))
+        self.assertEqual(argv[2:4], ("--", "User@Peer"))
+        self.assertEqual(
+            shlex.split(argv[1].removeprefix("--ssh=")),
+            [
+                str(ssh),
+                "-o",
+                "BatchMode=no",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                "ConnectTimeout=5",
+                "-o",
+                "ConnectionAttempts=2",
+            ],
+        )
+        self.assertNotIn("unused", argv)
+        helper = Path(self.helper_path)
+        for status in (0, 37):
+            helper.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@"\nexit {status}\n')
+            helper.chmod(0o755)
+            run = subprocess.run(
+                argv[4:], cwd=self.root, input="\n", capture_output=True, text=True, timeout=3
+            )
+            self.assertEqual(
+                run.stdout.splitlines(),
+                ["enter", "--reference-json", literal, "--config", str(config)],
+            )
+            self.assertEqual(run.returncode, status)
+            self.assertEqual("status 37. Press Enter" in run.stderr, status != 0)
+            self.assertFalse((self.root / "shell-injection-proof").exists())
+
+    def test_mosh_rejects_local_missing_and_malformed_transport_without_fallback(self):
+        transport = Transport(env={"PATH": str(self.bin)}, mesh=self.mesh())
+        for host, code in (("snap", "mosh_local"), ("remote", "mosh_unavailable")):
+            with self.assertRaises(TransportError) as error:
+                transport.pin_entry(host, mosh=True)
+            self.assertEqual(error.exception.code, code)
+        pin = transport.pin_entry("remote").to_json()
+        for fields in (
+            {"kind": "mosh"},
+            {"kind": "mosh", "moshExecutable": "relative"},
+            {"kind": "mosh", "moshExecutable": "/usr/bin/mosh", "route": "--local"},
+            {"kind": "mosh", "moshExecutable": "/usr/bin/mosh", "sshExecutable": None},
+            {"moshExecutable": "/usr/bin/mosh"},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(TransportError):
+                PinnedTransport.parse({**pin, **fields})
 
     def test_malformed_saved_transport_and_wrong_host_reference_are_rejected(self):
         invalid = {

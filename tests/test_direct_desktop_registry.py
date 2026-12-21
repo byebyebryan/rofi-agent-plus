@@ -35,7 +35,7 @@ class RegistryTests(unittest.TestCase):
         self.owner = observe_process(os.getpid())
         self.target_id = "b" * 64
 
-    def reserve(self, request="1" * 32, additional=False, target_id=None):
+    def reserve(self, request="1" * 32, additional=False, target_id=None, kind="local"):
         return self.registry.reserve(
             target_id=target_id or self.target_id,
             target={"label": "Test"},
@@ -43,7 +43,7 @@ class RegistryTests(unittest.TestCase):
             request_id=request,
             additional=additional,
             owner=self.owner,
-            transport={"kind": "local"},
+            transport={"kind": kind},
         )
 
     def test_first_open_race_is_coalesced(self):
@@ -51,6 +51,21 @@ class RegistryTests(unittest.TestCase):
             results = list(executor.map(lambda n: self.reserve(f"{n:032x}"), range(1, 5)))
         self.assertEqual(sum(created for _, created in results), 1)
         self.assertEqual(len({record.instance_id for record, _ in results}), 1)
+
+    def test_mosh_race_joins_one_new_window_alongside_ssh(self):
+        ssh, _ = self.reserve(kind="ssh")
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            results = list(executor.map(lambda n: self.reserve(f"{n:032x}", kind="mosh"), range(4)))
+        self.assertEqual(sum(created for _, created in results), 1)
+        self.assertEqual(len({record.instance_id for record, _ in results}), 1)
+        mosh = results[0][0]
+        self.assertNotEqual(mosh.instance_id, ssh.instance_id)
+        self.assertEqual(mosh.value["ordinal"], 2)
+        self.assertEqual(self.reserve("5" * 32, kind="ssh"), (ssh, False))
+        self.registry.update(self.target_id, mosh.instance_id, state="exited")
+        replay, created = self.reserve(mosh.value["requestId"], kind="mosh")
+        self.assertFalse(created)
+        self.assertEqual(replay.state, "exited")
 
     def test_additional_requests_and_replay(self):
         first, created = self.reserve(additional=True)
@@ -292,6 +307,20 @@ class RegistryTests(unittest.TestCase):
 
 
 class DesktopTests(unittest.TestCase):
+    def test_optional_niri_focus_timestamp_is_only_a_recency_hint(self):
+        windows = [
+            {"id": 1, "focus_timestamp": {"secs": 31, "nanos": 10}},
+            {"id": 2, "focus_timestamp": None},
+            {"id": 3, "focus_timestamp": {"secs": True, "nanos": 1}},
+            {"id": 4},
+        ]
+        with (
+            patch.object(Desktop, "_generation", return_value="fixture"),
+            patch("rofi_agent_plus.desktop.run_json", return_value=windows),
+        ):
+            desktop = Desktop({"NIRI_SOCKET": "/fixture"})
+            self.assertEqual([w.focus_ns for w in desktop.windows()], [31_000_000_010, 0, 0, 0])
+
     def test_exact_window_and_ambiguous_reuse(self):
         process = observe_process(os.getpid())
         window = Window(1, process.pid, "marker", "any title", False)
